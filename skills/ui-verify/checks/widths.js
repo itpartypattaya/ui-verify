@@ -125,17 +125,18 @@ async (opts = {}) => {
   const recovered = await recover(sheetList());
   const roots = sheetList(); // re-read: the page may have added sheets while we waited — a new hidden one stays unread
   const fetched = [];
+  const bare = (u) => (u || '').split(/[?#]/)[0]; // signed URLs carry tokens in the query
   const read = (s) => {
     collect(s.media && s.media.mediaText);
     let rules;
     try { rules = s.cssRules; } catch (e) {
       const got = recovered.get(s);
-      if (!got) { unreadable.push({ sheet: s.href || 'inline <style>', error: String(e) }); return; }
+      if (!got) { unreadable.push({ sheet: bare(s.href) || 'inline <style>', error: String(e) }); return; }
       rules = got.rules;
-      fetched.push(s.href);
-      if (got.imports) unreadable.push({ sheet: s.href, error: 'fetched, but its @import rules are not followed' });
+      fetched.push(bare(s.href));
+      if (got.imports) unreadable.push({ sheet: bare(s.href), error: 'fetched, but its @import rules are not followed' });
     }
-    try { walk(rules); sheetsRead++; } catch (e) { traversalErrors.push({ sheet: s.href || 'inline <style>', error: String(e) }); }
+    try { walk(rules); sheetsRead++; } catch (e) { traversalErrors.push({ sheet: bare(s.href) || 'inline <style>', error: String(e) }); }
   };
   roots.forEach(read);
   document.querySelectorAll('source[media], link[media]').forEach((n) => collect(n.media));
@@ -167,6 +168,7 @@ async (opts = {}) => {
   const loaded = new Promise((res) => { f.onload = () => res(true); setTimeout(() => res(false), 20000); });
   document.body.appendChild(f);
   const results = [];
+  const fails = (r) => r.overflowPx > 1 /* 1px is rounding, as in overflow.js */ || r.culprits.length > 0 || (r.run && r.run.ok === false);
   try {
     if (!(await loaded)) return { check: 'widths', ok: null, breakpoints, widths, error: 'iframe did not load in 20 s — use { listOnly: true } and resize with the browser tool' };
     let w;
@@ -174,7 +176,10 @@ async (opts = {}) => {
     try { w = f.contentWindow; d = w.document; } catch { d = null; }
     if (!d || !d.body || d.URL === 'about:blank') return { check: 'widths', ok: null, breakpoints, widths, error: 'page refuses to be framed (X-Frame-Options / CSP) — use { listOnly: true } and resize with the browser tool' };
     await Promise.race([d.fonts.ready, wait(3000)]);
-    const fn = run ? w.eval('(' + run + '\n)') : null;
+    let fn = null;
+    try { fn = run ? w.eval('(' + run + '\n)') : null; } catch (e) {
+      return { check: 'widths', ok: null, breakpoints, widths, error: `{ run } could not be evaluated in the frame (${String(e).slice(0, 120)}) — with a CSP that forbids eval, use { listOnly: true } and run the check at each width with the browser tool` };
+    }
     const name = (el) => {
       let s = el.tagName.toLowerCase();
       if (el.id) s += '#' + el.id;
@@ -187,10 +192,19 @@ async (opts = {}) => {
       const de = d.documentElement;
       const vw = de.clientWidth;
       const gcs = (n) => w.getComputedStyle(n);
+      // does this box contain absolutely positioned descendants?
+      const holds = (cs) => cs.position !== 'static' || cs.willChange !== 'auto' || (cs.containerType && cs.containerType !== 'normal')
+        || [cs.transform, cs.translate, cs.rotate, cs.scale, cs.perspective, cs.filter, cs.backdropFilter, cs.contain].some((v) => v && v !== 'none');
+      // same rule as overflow.js
       const ignored = (el) => {
-        for (let n = el; n && n !== de; n = n.parentElement) {
-          if (gcs(n).position === 'fixed') return true;
-          if (n !== el && n !== d.body && gcs(n).overflowX !== 'visible') return true;
+        let free = gcs(el).position === 'absolute';
+        if (gcs(el).position === 'fixed') return true;
+        for (let n = el.parentElement; n && n !== de; n = n.parentElement) {
+          const cs = gcs(n);
+          if (free && !holds(cs)) continue;
+          if (n !== d.body && cs.overflowX !== 'visible') return true;
+          if (cs.position === 'fixed') return true;
+          free = cs.position === 'absolute';
         }
         return false;
       };
@@ -232,7 +246,6 @@ async (opts = {}) => {
       results.push(row);
       return row;
     };
-    const fails = (r) => r.overflowPx > 0 || r.culprits.length > 0 || (r.run && r.run.ok === false);
     const first = [];
     for (const width of widths) first.push(await at(width));
     // bisect every pass/fail boundary between neighbouring widths, so ranges are exact to the pixel
@@ -264,7 +277,7 @@ async (opts = {}) => {
   let open = null;
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
-    if (r.overflowPx > 0 || r.culprits.length > 0 || (r.run && r.run.ok === false)) {
+    if (fails(r)) {
       // an end is exact only when the neighbouring pixel was measured and passed; the edge of the tested span is not
       if (!open) open = { from: r.width, to: r.width, sample: r, exactFrom: i > 0 && results[i - 1].width === r.width - 1 };
       open.to = r.width;
@@ -290,6 +303,7 @@ async (opts = {}) => {
     gapNote,
     unreadableSheets: unreadable,
     fetchedSheets: fetched,
+    sideEffects: 'the page was loaded once more in a hidden iframe and its scripts ran again (analytics, view counters, sockets, anything it does on load)',
     note: 'measured in a hidden iframe copy of the page; range ends are exact (bisected) unless marked ≤/≥ (edge of the tested span). '
       + (Number.isInteger(devicePixelRatio) ? '' : `devicePixelRatio ${devicePixelRatio} is fractional: a frame of N px may really be N.2 px wide, so a max-width: N rule can already be off at N. `)
       + 'Confirm with your browser tool + overflow.js at a width inside the range',

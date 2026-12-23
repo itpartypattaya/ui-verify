@@ -41,14 +41,31 @@
     if (!el.id && !c.length && el.parentElement) { const a = el.parentElement.closest('[id]'); if (a) s = '#' + a.id + ' ' + s; }
     return s;
   };
+  // a text sample for the report; what is typed into a field never goes in — the field is named instead
+  const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  const words = (n) => (n.nodeType === 3 ? n.nodeValue : n.nodeType === 1 && !n.matches(`${FIELD}, script, style`) ? [...n.childNodes].map(words).join('') : '');
+  const text = (el) => {
+    const f = el.closest(FIELD);
+    const s = !f ? words(el) : /^(submit|button|reset)$/.test(f.type) ? f.value
+      : `[${f.type || 'editable text'}] ${f.getAttribute('aria-label') || (f.labels && f.labels[0] && words(f.labels[0])) || f.getAttribute('name') || ''}`;
+    return s.trim().replace(/\s+/g, ' ').slice(0, 40);
+  };
   if (!innerWidth) return { check: 'overflow', ok: null, error: 'viewport is 0 — set an explicit viewport size first (see settle.js)' };
 
   const vw = de.clientWidth;
-  const clips = (n) => getComputedStyle(n).overflowX !== 'visible';
+  // does this box contain absolutely positioned descendants?
+  const holds = (cs) => cs.position !== 'static' || cs.willChange !== 'auto' || (cs.containerType && cs.containerType !== 'normal')
+    || [cs.transform, cs.translate, cs.rotate, cs.scale, cs.perspective, cs.filter, cs.backdropFilter, cs.contain].some((v) => v && v !== 'none');
+  // a clipper or scroller holds only what is laid out through it: an absolute box escapes static ones
   const ignored = (el) => {
-    for (let n = el; n && n !== de; n = n.parentElement) {
-      if (getComputedStyle(n).position === 'fixed') return true;
-      if (n !== el && n !== document.body && clips(n)) return true;
+    let free = getComputedStyle(el).position === 'absolute';
+    if (getComputedStyle(el).position === 'fixed') return true;
+    for (let n = el.parentElement; n && n !== de; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (free && !holds(cs)) continue;
+      if (n !== document.body && cs.overflowX !== 'visible') return true;
+      if (cs.position === 'fixed') return true;
+      free = cs.position === 'absolute';
     }
     return false;
   };
@@ -89,7 +106,7 @@
       .map((d) => ({ el: name(d.el), width: Math.round(d.width) }));
     return {
       el: name(o.el),
-      text: (o.el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40),
+      text: text(o.el),
       side: rtl ? 'left' : 'right',
       left: Math.round(o.left),
       right: Math.round(o.right),
@@ -107,15 +124,17 @@
   const htmlX = getComputedStyle(de).overflowX;
   const masked = htmlX !== 'visible' ? `html { overflow-x: ${htmlX} }` : bodyX !== 'visible' ? `body { overflow-x: ${bodyX} }` : null;
 
+  const overflowPx = Math.max(0, de.scrollWidth - vw);
   return {
     check: 'overflow',
     ok: de.scrollWidth <= vw + tolerance && culprits.length === 0,
     viewport: innerWidth,
     clientWidth: vw,
     scrollWidth: de.scrollWidth,
-    overflowPx: Math.max(0, de.scrollWidth - vw),
+    overflowPx,
     masked: masked && culprits.length ? `${masked} hides the scrollbar, but the culprits below are cut off, not fixed` : masked,
     culprits,
+    note: overflowPx > tolerance && !culprits.length ? 'the page is wider than the viewport, but no element box sticks out — look for overflowing text (clipped.js), ::before/::after, margins or shadow DOM' : undefined,
     total: outer.length,
     offscreenOtherSide: outermost(other).slice(0, max).map((o) => ({ el: name(o.el), left: Math.round(o.left), right: Math.round(o.right), note: 'sticks out of the non-scrolling side — cut off, no scrollbar (fine for decorations)' })),
   };

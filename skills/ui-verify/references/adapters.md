@@ -56,7 +56,7 @@ const result = await tab.playwright.evaluate(`(${src}\n)(${JSON.stringify(opts)}
 ```
 
 In the tested context, `overflow`, `grid`, `rules`, `widths { listOnly: true }`
-and `theme` probe mode work. Capability discovery is authoritative for the
+and `theme` probe mode work (a probe reports colours and always answers `ok: null`). Capability discovery is authoritative for the
 current context; do not assume a tool with "Playwright" in its name exposes
 Canvas, font APIs, animations or DOM mutation. `settle`, `contrast`, `glyphs`,
 `visible`, `images`, `clipped`, `mobile`, the widths iframe sweep and theme
@@ -89,7 +89,7 @@ serve the folder over HTTP (`python -m http.server`, `npx serve`).
 |---|---|
 | run a check | `browser_evaluate` with `function: "<file text>"`, or `function: "async () => (<file text>)({ … })"` for options |
 | viewport | `browser_resize` `{ width, height }` |
-| colour scheme | no dedicated tool in most versions — for class/attribute themes use `theme.js { to: 'dark' }`; for `prefers-color-scheme` start the browser with a dark colour scheme or use Playwright code |
+| colour scheme | no dedicated tool in most versions — for class/attribute themes use `theme.js { to: 'dark' }` and afterwards evaluate the `restore` line it returns; for `prefers-color-scheme` start the browser with a dark colour scheme or use Playwright code |
 | screenshot | `browser_take_screenshot` |
 
 ## Chrome DevTools MCP

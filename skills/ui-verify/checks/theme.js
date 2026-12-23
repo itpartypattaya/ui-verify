@@ -12,11 +12,15 @@
  * Anything that does not come back is "stuck" — a real bug, not a glitch.
  * Colours a transition froze at the old theme's value are "stale" (probe
  * re-read with transitions off): the light-dark() + transition bug.
+ * Only the theme attribute or the dark/light classes are touched and put back;
+ * whatever the page itself changes meanwhile stays. A plain probe or { to }
+ * compares nothing: ok is null. { to } leaves the page switched and returns
+ * `restore`, a line of JavaScript that brings the original theme back.
  * The page's own toggle may also persist to localStorage etc.; for the user
  * flow click the real toggle and use probe-only runs between clicks.
  *
  * Options: { selectors = ['body','h1','p','a','button'], cycle = false, to = null ('dark'|'light'), timeout = 2000 }
- * Returns: { ok, mechanism, current, probe, (cycle) changed, unchanged[], stuck[], stale[] }
+ * Returns: { ok, mechanism, current, probe, (to) restore, (cycle) changed, unchanged[], stuck[], stale[] }
  */
 async (opts = {}) => {
   // Probe capabilities before measuring or changing the page. Browser-tool
@@ -106,22 +110,31 @@ async (opts = {}) => {
     usesLightDark,
     usesMedia,
   };
-  const saved = { cls: de.className, bcls: body.className, attr: mech.attr ? mech.node.getAttribute(mech.attr) : null };
+  const node = mech.node;
+  const saved = node && { cls: node.getAttribute('class'), dark: node.classList.contains('dark'), light: node.classList.contains('light'), attr: mech.attr ? node.getAttribute(mech.attr) : null };
+  let applied = null;
   const apply = (t) => {
-    if (mech.type === 'attribute') mech.node.setAttribute(mech.attr, t);
-    else if (mech.type === 'class') { mech.node.classList.remove('dark', 'light'); mech.node.classList.add(t); }
+    if (mech.type === 'attribute') node.setAttribute(mech.attr, t);
+    else if (mech.type === 'class') { node.classList.remove('dark', 'light'); node.classList.add(t); applied = node.className; }
   };
   const restore = () => {
-    de.className = saved.cls;
-    body.className = saved.bcls;
-    if (mech.attr) {
-      if (saved.attr === null) mech.node.removeAttribute(mech.attr);
-      else mech.node.setAttribute(mech.attr, saved.attr);
-    }
+    if (mech.type === 'attribute') {
+      if (saved.attr === null) node.removeAttribute(mech.attr);
+      else node.setAttribute(mech.attr, saved.attr);
+    } else if (node.className !== applied) { // the page changed classes of its own meanwhile: put back only ours
+      node.classList.toggle('dark', saved.dark);
+      node.classList.toggle('light', saved.light);
+    } else if (saved.cls === null) node.removeAttribute('class');
+    else node.className = saved.cls;
+  };
+  const restoreCode = () => {
+    const n = node === de ? 'document.documentElement' : 'document.body';
+    if (mech.type === 'attribute') return saved.attr === null ? `${n}.removeAttribute(${JSON.stringify(mech.attr)})` : `${n}.setAttribute(${JSON.stringify(mech.attr)}, ${JSON.stringify(saved.attr)})`;
+    return `${n}.classList.toggle('dark', ${saved.dark}); ${n}.classList.toggle('light', ${saved.light})`;
   };
   const switchable = mech.type === 'attribute' || mech.type === 'class';
 
-  if (!cycle && !to) return { check: 'theme', ok: true, mechanism: describe, current: current(), probe: probe() };
+  if (!cycle && !to) return { check: 'theme', ok: null, mechanism: describe, current: current(), probe: probe(), note: 'probe only — nothing was compared; { cycle: true } switches there and back' };
   if (!switchable) return { check: 'theme', ok: null, mechanism: describe, current: current(), probe: probe(), error: 'cannot switch from inside the page — emulate prefers-color-scheme with the browser tool, then probe again' };
 
   needs('requestAnimationFrame', () => typeof requestAnimationFrame === 'function');
@@ -140,7 +153,7 @@ async (opts = {}) => {
   if (to && !cycle) {
     apply(to);
     await settle();
-    return { check: 'theme', ok: true, mechanism: describe, current: current(), probe: probe(), note: 'theme left switched — run with { cycle: true } or reload to restore' };
+    return { check: 'theme', ok: null, mechanism: describe, current: current(), probe: probe(), restore: restoreCode(), note: 'theme left switched — run the `restore` line in the page (or reload) to bring the original back; { cycle: true } would take the switched theme for the original' };
   }
 
   // what a transitioned colour SHOULD be: a shallow clone (with a text node, so :empty and

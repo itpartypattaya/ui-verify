@@ -35,7 +35,7 @@ answer lists what it covered, so a `true` is never read as more than it is.
 |---|---|---|
 | `settle` | measuring too early: 0×0 viewport of a hidden pane, fonts/images loading, transitions running, 404 assets | `blockers: ["viewport is 0×0 …"]` |
 | `overflow` | page scrolls sideways — the outermost culprit, why, and the wider child inside | `div.o-band 1100px in a 1015px section — wider than its container` |
-| `widths` | bugs that live between breakpoints: reads the page's own `@media` widths, sweeps them, bisects to the exact pixel; flags fractional-zoom gaps | `failingRanges: ["1024–1039"]`, `gaps: ["1039px/1040px"]` |
+| `widths` | bugs that live between breakpoints: reads the page's own `@media` widths, sweeps them in a hidden copy of the page (its scripts run once more), bisects to the exact pixel; flags fractional-zoom gaps | `failingRanges: ["1024–1039"]`, `gaps: ["1039px/1040px"]` |
 | `contrast` | WCAG contrast against what is really under the text: translucent layers, gradients, siblings, **image pixels**; any CSS colour incl. `oklch()`, `color-mix()` | `1.55 : 1 fail` · over a photo: judged on its pixels · `inconclusive, range 1–21` |
 | `grid` | cards, tiles, covers of different size; points at `min-width: auto` blow-outs | `widths differ: 182px ×2, 512px ×1` |
 | `rules` | "my CSS didn't apply": every matching rule with `@media`/`@layer`/`@supports` context, active or not, specificity, likely winner | `.r-box (unlayered) beats @layer #r-target` |
@@ -55,7 +55,9 @@ Each answer comes with a fix recipe in
 
 The check hit-tests every line of the text, walks every layer beneath it
 (not just the parents) and composites them back together, including group
-opacity of ancestors and the colours *between* gradient stops. Over a
+opacity of ancestors. A linear gradient is computed where the text lies, so a
+scrim counts as dark as it is there and an underline drawn with a gradient does
+not count at all; other gradients are judged by all their colours. Over a
 same-origin `<img>` or `<video>` it reads the actual pixels under the text,
 about one per CSS pixel: it passes only if every sampled pixel passes. Where
 the pixels are unknowable (CSS background image, cross-origin), it computes
@@ -132,9 +134,10 @@ healthy control for each (an oklch colour on `color-mix()`, a carousel that
 must *not* count as overflow, an ellipsis that must *not* count as clipped
 text, a theme bug, a font subset without `→` and `€` …). `test/index.html`
 runs every check against it at the right width and asserts both what must be
-found and what must not: **102 / 102 pass in Chrome 152**. 31 of them are
-regressions from two independent reviews of 1.0 (Codex, Antigravity); 36 more
-cover restricted contexts, missing browser APIs and cross-origin stylesheets.
+found and what must not: **188 / 188 pass in Chrome 159**. 31 of them are
+regressions from two independent reviews of 1.0 (Codex, Antigravity), 36 cover
+restricted contexts, missing browser APIs and cross-origin stylesheets, 86
+(`test/reviews.js`) come from three reviews of 1.2.1.
 The Codex In-app Browser adapter was also tested in its real read-only
 evaluation context; unsupported modes return inconclusive results.
 Run it yourself:
@@ -165,7 +168,10 @@ and your job. Not a full accessibility audit (use axe-core), not pixel-diff
 visual regression, not performance. Shadow DOM and iframe contents (even
 same-origin) are not traversed. `widths` samples every 40 px plus every
 breakpoint edge — a failure island narrower than that, announced by no
-breakpoint, can slip through. Contrast follows WCAG 2.x, not APCA.
+breakpoint, can slip through. It also loads the page a second time, scripts
+included: on signed-in, checkout or production pages use `{ listOnly: true }`.
+Contrast follows WCAG 2.x, not APCA. Reports quote short pieces of the page, but
+never what is typed into form fields, and addresses without query or fragment.
 
 ## Repository
 

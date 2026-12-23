@@ -1,5 +1,78 @@
 # Changelog
 
+## Unreleased
+
+Fixes from three independent reviews of 1.2.1. Each finding was reproduced by a
+case in `test/reviews.js` that failed on 1.2.1. The common theme: no `ok: true`
+for what was not checked, no `ok: false` for healthy layout.
+
+all checks
+- What is typed into form fields (passwords, texts, editable blocks) never
+  appears in a report: the field is named by type and label. `settle`, `widths`
+  and `rules` report addresses, and `rules` also `url()` values, without query
+  and fragment.
+
+contrast
+- `{ selector }` is an area: all the text inside it is measured, not only the
+  first piece.
+- Linear gradients are computed where the text lies (angle, stops, size,
+  position, repeat): a scrim, an underline or an accent stripe is no longer
+  judged by its worst colour. Radial, conic, fixed and rotated gradients give a
+  bound — `inconclusive` when their colours disagree.
+- `ok: null` when nothing was measured, when the element limit (now 2000) or the
+  line limit (now 200, was 6) was reached.
+- The value of filled fields is measured; placeholders and SVG text are counted
+  in `notCovered`. Line ends lying on another background are measured too.
+- The background of `<body>` counts as the canvas: text below a `height: 100%`
+  body, layers at `z-index: -1`.
+
+visible
+- Covered: `z-index: -1` under an ancestor's background, opaque gradients, SVG
+  shapes, an ancestor's `::before`/`::after`. Half-transparent gradients and
+  background images on top give `possibly-covered`, `ok: null`.
+- A disabled control is `clickable: false` (`ok: null`); `.sr-only` elements are
+  hidden; elements showing only a sliver are scrolled to; `matched` tells how
+  many matches there were, those beyond `max` prevent a pass.
+
+rules
+- Declarations inside a nested `@media` and after a nested rule are read.
+- Longhands set by a shorthand with `var()` are listed with its text.
+- Escaped class names (`md:`, `hover:`, `[#f00]`) get the right specificity.
+- `@starting-style` is inactive; no winner is named when it contradicts the
+  computed colour or opacity (`ok: null`).
+
+grid
+- Cards with an extra class (`.card.featured`) are compared with the others; a
+  difference only that card shows goes to `variants` (`ok: null`).
+- `ok: null` when there was nothing to compare; `checkedGroups`, `notCompared`.
+- Heights are also compared in rows aligned by their middle.
+
+clipped
+- Axes are judged separately: `overflow-x: hidden` with `overflow-y: auto`.
+- Slides beside the visible part of a slider are listed in `offscreen` and are
+  not a defect; whole items outside a box without a slider track give `ok: null`.
+- `text-overflow: ellipsis` no longer excuses lines cut off at the bottom.
+- A reached node limit prevents a pass.
+
+glyphs
+- `{ selector }` checks the family that draws the text (first declared web font
+  or available one), not the first name of the stack; `skippedFamilies`.
+
+theme
+- Only the theme attribute or classes are restored; changes the page made
+  meanwhile stay. `{ to }` returns a `restore` line (the old advice to run
+  `{ cycle: true }` did not restore anything). A probe or `{ to }` answers
+  `ok: null` instead of `true`: nothing was compared.
+
+widths, overflow, images, mobile
+- `widths` says that the page was loaded again with its scripts (`sideEffects`),
+  tolerates 1 px like `overflow`, and answers `ok: null` when a CSP forbids
+  `{ run }`.
+- `overflow` names an absolute box that escapes a static clipper.
+- `images`: images not loaded yet prevent a pass (`ok: null`).
+- `mobile`: a field and its label are one target; controls inside a focusable
+  region are checked.
+
 ## 1.2.1 — 2026-10-03
 
 Second Codex review of the 1.2.0 sheet re-fetching; each finding reproduced by

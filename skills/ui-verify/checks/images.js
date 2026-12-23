@@ -11,7 +11,8 @@
  *  - noDimensions no space reserved before the file arrives (no width/height
  *                attributes, no aspect-ratio, no definite CSS size) → layout shift
  *  - noAlt       alt attribute missing (alt="" is fine for decorative images)
- *  - pending     not loaded yet (lazy below the fold is normal)
+ *  - pending     not loaded yet (lazy below the fold is normal), so not checked:
+ *                ok is null until they load — scroll through the page, re-run
  * SVG sources are skipped for pixel checks. CSS background images are not covered.
  *
  * Options: { max = 20, blurry = 1.5, oversized = 2.5 }
@@ -112,8 +113,11 @@ async (opts = {}) => {
     if (!svg && need < 1 / downTol && fw > 400) L.oversized.push({ ...id, shown, natural, dpr, timesTooBig: +(1 / need).toFixed(1) });
   }
   const counts = Object.fromEntries(Object.entries(L).map(([k, v]) => [k, v.length]));
-  const out = { check: 'images', ok: !counts.broken && !counts.distorted && !counts.blurry, total: document.images.length, dpr, counts };
+  const out = { check: 'images', ok: counts.broken || counts.distorted || counts.blurry ? false : counts.pending ? null : true, total: document.images.length, dpr, counts };
   for (const [k, v] of Object.entries(L)) if (v.length) out[k] = v.slice(0, max);
-  if (dpr === 1) out.note = 'devicePixelRatio is 1 — "blurry" is judged for a standard screen; on a 2× phone/retina screen more images will look soft';
+  const notes = [];
+  if (counts.pending) notes.push(`${counts.pending} image(s) not loaded yet and not checked — a lazy image that is broken looks the same; scroll through the page, then re-run`);
+  if (dpr === 1) notes.push('devicePixelRatio is 1 — "blurry" is judged for a standard screen; on a 2× phone/retina screen more images will look soft');
+  if (notes.length) out.note = notes.join('; ');
   return out;
 }

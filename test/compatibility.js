@@ -6,7 +6,7 @@ const unavailable = (label) => (r) => [
   ['capability named', has(r.missingCapabilities, label)],
   ['next channel supplied', typeof r.next === 'string' && r.next.length > 0],
 ];
-const documentWithout = (w, props) => new Proxy(w.document, {
+export const documentWithout = (w, props) => new Proxy(w.document, {
   get(target, key) {
     if (key in props) return props[key];
     const v = Reflect.get(target, key, target);
@@ -35,7 +35,7 @@ export const compatibilityCases = [
     ['complete CSS', r.cssCoverage.complete === true], ['breakpoints', [500, 1024, 1039].every(b => r.breakpoints.includes(b))],
   ], missingConstructors],
   ['C10 theme: probe without SVG constructor', 1280, 'theme.js', { selectors: ['#t-probe', '#t-svg'] }, r => [
-    ['probe returned', r.ok === true], ['HTML probed', '#t-probe color' in r.probe], ['SVG fill probed', '#t-svg fill' in r.probe],
+    ['probe returned, nothing judged', r.ok === null && r.current === 'light'], ['HTML probed', '#t-probe color' in r.probe], ['SVG fill probed', '#t-svg fill' in r.probe],
   ], missingConstructors],
   ['C11 theme: blocked cycle leaves the theme untouched', 1280, 'theme.js', { cycle: true }, (r, d) => [
     ...unavailable('document.createTextNode')(r), ['theme intact', d.documentElement.dataset.theme === 'light'],
@@ -158,6 +158,6 @@ function readOnly(w) {
   };
 }
 // a sheet whose rules throw on access, like a cross-origin <link> without CORS
-function hiddenSheet(w, file) {
+export function hiddenSheet(w, file) {
   return { href: new URL(file, w.location.href).href, media: { mediaText: '' }, get cssRules() { throw new w.DOMException('Cannot access rules', 'SecurityError'); } };
 }
