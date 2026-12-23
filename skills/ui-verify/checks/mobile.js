@@ -45,7 +45,15 @@
   const visible = (el) => (el.checkVisibility
     ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })
     : el.getClientRects().length > 0);
-  const text = (el) => (el.textContent || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+  // a text sample for the report; what is typed into a field never goes in — the field is named instead
+  const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  const words = (n) => (n.nodeType === 3 ? n.nodeValue : n.nodeType === 1 && !n.matches(`${FIELD}, script, style`) ? [...n.childNodes].map(words).join('') : '');
+  const text = (el) => {
+    const f = el.closest(FIELD);
+    const s = !f ? words(el) || el.getAttribute('aria-label') || '' : /^(submit|button|reset)$/.test(f.type) ? f.value
+      : `[${f.type || 'editable text'}] ${f.getAttribute('aria-label') || (f.labels && f.labels[0] && words(f.labels[0])) || f.getAttribute('name') || ''}`;
+    return s.trim().replace(/\s+/g, ' ').slice(0, 40);
+  };
 
   // ---- viewport meta
   const meta = document.querySelector('meta[name="viewport"]');
@@ -85,7 +93,14 @@
 
   // ---- tap targets
   const SEL = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, label[for], [role="button"], [role="link"], [role="checkbox"], [role="tab"], [role="menuitem"], [tabindex]:not([tabindex="-1"])';
-  const all = [...document.querySelectorAll(SEL)].filter((el) => visible(el) && !(el.parentElement && el.parentElement.closest(SEL)));
+  // a focusable region ([tabindex] around real controls: a scroller, a dialog) is not a target itself
+  const CONTROL = SEL.replace(/, \[tabindex\].*$/, '');
+  const region = (el) => !el.matches(CONTROL) && !!el.querySelector(CONTROL);
+  const inTarget = (el) => {
+    for (let p = el.parentElement && el.parentElement.closest(SEL); p; p = p.parentElement && p.parentElement.closest(SEL)) if (!region(p)) return true;
+    return false;
+  };
+  const all = [...document.querySelectorAll(SEL)].filter((el) => visible(el) && !region(el) && !inTarget(el));
   const T = all.map((el) => {
     const r = el.getBoundingClientRect();
     return { el, r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
@@ -97,7 +112,8 @@
     const cs = getComputedStyle(t.el);
     if (t.el.tagName === 'A' && cs.display === 'inline' && t.el.parentElement && (t.el.parentElement.textContent || '').trim().length > (t.el.textContent || '').trim().length + 10) continue; // inline link in a sentence
     const radius = target / 2;
-    const crowded = T.some((o) => o !== t && (dist(t, o.r) < radius || (small.includes(o) && Math.hypot(o.cx - t.cx, o.cy - t.cy) < target)));
+    const same = (a, b) => !!a.labels && [...a.labels].includes(b); // a field and its label are one target
+    const crowded = T.some((o) => o !== t && !same(o.el, t.el) && !same(t.el, o.el) && (dist(t, o.r) < radius || (small.includes(o) && Math.hypot(o.cx - t.cx, o.cy - t.cy) < target)));
     if (!crowded) continue; // spacing exception
     smallTargets.push({ el: name(t.el), text: text(t.el), size: `${Math.round(t.r.width)}×${Math.round(t.r.height)}` });
   }

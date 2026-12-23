@@ -8,7 +8,10 @@
  * context is active at the current width, !important, cascade-layer order and
  * specificity — sorted by the CSS cascade with the likely winner first, next to
  * the computed value. A candidate in a context that cannot be evaluated here
- * (@container, implicit @scope) is never named the winner.
+ * (@container, implicit @scope) is never named the winner, and neither is one
+ * whose colour or opacity contradicts the computed value (ok null: something not
+ * listed decides). A longhand set through a shorthand with var() is listed with
+ * the shorthand's text. Addresses are reported without query and fragment.
  *
  * Options: { selector (required), props = [] (empty → every property the
  *            matching rules declare, up to 40), pseudo = null ('::before' …) }
@@ -44,12 +47,13 @@ async (opts = {}) => {
     if (!n.id && !c.length && n.parentElement) { const a = n.parentElement.closest('[id]'); if (a) s = '#' + a.id + ' ' + s; }
     return s;
   };
-  const PSEUDO_EL = /::?(before|after|placeholder|marker|selection|first-line|first-letter|backdrop|file-selector-button)\s*$/i;
+  const PSEUDO_EL = /(?<!\\)::?(before|after|placeholder|marker|selection|first-line|first-letter|backdrop|file-selector-button)\s*$/i;
+  const TOKEN = /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[\s\S]/g;
   const splitList = (s) => {
     const out = [];
     let depth = 0;
     let cur = '';
-    for (const ch of s) {
+    for (const ch of s.match(TOKEN) || []) { // an escaped or quoted character separates nothing
       if (ch === '(') depth++;
       if (ch === ')') depth--;
       if (ch === ',' && !depth) { out.push(cur.trim()); cur = ''; } else cur += ch;
@@ -66,13 +70,15 @@ async (opts = {}) => {
     let b = 0;
     let c = 0;
     let i = 0;
-    const word = (j) => { while (j < s.length && /[\w-]/.test(s[j])) j++; return j; };
+    // end of the name that starts at j; an escape belongs to it: .md\:flex, .\31 st, .text-\[\#f00\]
+    const NAME = /(?:[\w-]|[^\0-\x7f]|\\[\da-f]{1,6}\s?|\\[^\da-f\n])*/iy;
+    const word = (j) => { NAME.lastIndex = j; NAME.test(s); return NAME.lastIndex; };
     while (i < s.length) {
       const ch = s[i];
       if (ch === '#') { a++; i = word(i + 1); } else if (ch === '.') { b++; i = word(i + 1); } else if (ch === '[') {
         b++;
-        const j = s.indexOf(']', i);
-        i = j < 0 ? s.length : j + 1;
+        const attr = s.slice(i).match(/^\[(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^\]])*\]/);
+        i = attr ? i + attr[0].length : s.length;
       } else if (ch === ':') {
         const pe = s[i + 1] === ':';
         let j = word(i + (pe ? 2 : 1));
@@ -97,7 +103,7 @@ async (opts = {}) => {
           a += m[0]; b += m[1] + 1; c += m[2];
         } else b++;
         i = j;
-      } else if (/[a-zA-Z_]/.test(ch)) { c++; i = word(i); } else i++;
+      } else if (/[a-zA-Z_\\]|[^\0-\x7f]/.test(ch)) { c++; i = word(i); } else i++;
     }
     return [a, b, c];
   }
@@ -137,14 +143,22 @@ async (opts = {}) => {
     }
     return key.concat(Infinity);
   };
-  const short = (href) => (href ? href.replace(location.origin, '').split('?')[0].slice(-70) : 'inline <style>');
+  const bare = (u) => u.split(/[?#]/)[0]; // signed URLs carry tokens in the query
+  const short = (href) => (href ? bare(href).replace(location.origin, '').slice(-70) : 'inline <style>');
+  const noQuery = (v) => v.replace(/(url\(\s*["']?(?!data:)[^"')?#]+)[?#][^"')]*/gi, '$1');
   const walk = (rules, ctx, sheet, parentSel, lp) => {
     for (const r of rules) {
       order++;
-      if (r.type === 1) {
-        let full = r.selectorText;
-        if (parentSel) {
-          full = splitList(r.selectorText).map((s) => (s.includes('&') ? s.replace(/&/g, `:is(${parentSel})`) : `:is(${parentSel}) ${s}`)).join(', ');
+      // declarations of a nested block without a selector of their own (.card { @media … { color: red } },
+      // or after a nested rule) belong to the parent's selector: CSSNestedDeclarations
+      const loose = !!parentSel && !!r.style && r.selectorText === undefined && !/^@/.test(r.cssText);
+      if (r.type === 1 || loose) {
+        let full = loose ? parentSel : r.selectorText;
+        if (parentSel && !loose) {
+          full = splitList(r.selectorText).map((s) => {
+            const t = s.match(TOKEN) || [];
+            return t.includes('&') ? t.map((ch) => (ch === '&' ? `:is(${parentSel})` : ch)).join('') : `:is(${parentSel}) ${s}`;
+          }).join(', ');
         }
         const scope = ctx.filter((c) => c.scope).pop();
         const testable = scope ? full.replace(/:scope\b/g, `:is(${scope.scope})`) : full;
@@ -173,6 +187,8 @@ async (opts = {}) => {
         let ok = null;
         try { ok = CSS.supports(r.conditionText); } catch { /* unknown */ }
         walk(r.cssRules, [...ctx, { type: '@supports', text: r.conditionText, active: ok }], sheet, parentSel, lp);
+      } else if (/^@starting-style\b/i.test(r.cssText)) { // applies only before the first style update
+        walk(r.cssRules, [...ctx, { type: '@starting-style', text: '', active: false }], sheet, parentSel, lp);
       } else if (/^@container\b/i.test(r.cssText)) {
         walk(r.cssRules, [...ctx, { type: '@container', text: r.conditionText, active: null }], sheet, parentSel, lp);
       } else if (/^@scope\b/i.test(r.cssText)) {
@@ -256,11 +272,11 @@ async (opts = {}) => {
     let rules;
     try { rules = sheet.cssRules; } catch {
       const got = recovered.get(sheet);
-      if (!got) { unreadable.push(sheet.href || '(unknown)'); return; }
+      if (!got) { unreadable.push(bare(sheet.href || '(unknown)')); return; }
       rules = got.rules;
       fetched.push(short(sheet.href));
       refetched.add(sheet);
-      if (got.imports) unreadable.push(`${sheet.href} (its @import rules — not followed after a fetch)`);
+      if (got.imports) unreadable.push(`${bare(sheet.href)} (its @import rules — not followed after a fetch)`);
     }
     const media = sheet.media && sheet.media.mediaText;
     const c = media ? [...ctx, { type: '@media', text: media, active: matchMedia(media).matches }] : ctx;
@@ -275,20 +291,48 @@ async (opts = {}) => {
   const computed = {};
   const candidates = {};
   const notesFor = [];
+  // `background: var(--x)` lists its longhands with empty values until var() is resolved: show the shorthand's text
+  const viaShorthand = (style, p) => {
+    if (![...style].includes(p)) return '';
+    const texts = (style.cssText.match(/(?:"[^"]*"|'[^']*'|\([^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*\)|[^;"'(])+/g) || [])
+      .map((d) => d.trim()).filter((d) => /var\(/.test(d) && ![...style].includes(d.split(':')[0].trim()) && !d.startsWith('--'));
+    const own = texts.filter((d) => p.startsWith(d.split(':')[0].trim()));
+    return (own.length ? own : texts).join('; ').replace(/\s*!important/g, '');
+  };
+  // does a declared value contradict the computed one? only colours and opacity can be compared here
+  const ctx2d = (() => { try { return document.createElement('canvas').getContext('2d', { willReadFrequently: true }); } catch { return null; } })();
+  const paint = (v) => {
+    ctx2d.fillStyle = '#010203';
+    ctx2d.fillStyle = v;
+    if (ctx2d.fillStyle === '#010203') return null;
+    ctx2d.clearRect(0, 0, 1, 1);
+    ctx2d.fillRect(0, 0, 1, 1);
+    return [...ctx2d.getImageData(0, 0, 1, 1).data];
+  };
+  const contradicts = (p, declared, actual) => {
+    if (p === 'opacity') return /^[\d.]+$/.test(declared) && Math.abs(Math.min(1, declared) - actual) > 0.005;
+    if (!ctx2d || !/(^|-)color$/.test(p) || /var\(|light-dark|currentcolor|^(inherit|initial|unset|revert|revert-layer|auto)$/i.test(declared)) return false;
+    const a = paint(declared);
+    const b = paint(actual);
+    return !!a && !!b && a.some((v, i) => Math.abs(v - b[i]) > 2);
+  };
+  let contradiction = false;
   for (const p of wanted) {
-    computed[p] = cs.getPropertyValue(p);
+    computed[p] = noQuery(cs.getPropertyValue(p));
     const list = found
-      .filter((f) => f.style.getPropertyValue(p) !== '')
+      .map((f) => ({ ...f, value: f.style.getPropertyValue(p) || viaShorthand(f.style, p) }))
+      .filter((f) => f.value !== '')
       .map((f) => ({
-        value: f.style.getPropertyValue(p),
+        value: noQuery(f.value),
         important: f.style.getPropertyPriority(p) === 'important',
         selector: f.selector, specificity: f.specificity.join(','), sheet: f.sheet, refetched: f.refetched,
         at: f.at.length ? f.at.join(' › ') : null, layer: f.layer,
         active: f.active === null ? 'unknown (@container/@scope)' : f.active,
         _spec: f.specificity, _layer: layerKey(f.layer), order: f.order,
       }));
-    if (!pseudo && el.style.getPropertyValue(p)) {
-      list.push({ value: el.style.getPropertyValue(p), important: el.style.getPropertyPriority(p) === 'important', selector: 'style="" (inline)', specificity: 'inline', sheet: 'inline', at: null, layer: null, active: true, inline: true, _spec: [0, 0, 0], _layer: [Infinity], order: Infinity });
+    const inlineValue = pseudo ? '' : el.style.getPropertyValue(p) || viaShorthand(el.style, p);
+    if (inlineValue) {
+      list.push({ value: noQuery(inlineValue), important: el.style.getPropertyPriority(p) === 'important', selector: 'style="" (inline)', specificity: 'inline', sheet: 'inline', at: null, layer: null, active: true, inline: true, _spec: [0, 0, 0], _layer: [Infinity], order: Infinity });
     }
     // cascade (CSS Cascade 5): importance → inline → layers (normal: later wins; !important: earlier wins)
     // → specificity → source order. Unknown contexts are ranked as if active, but never named winner.
@@ -313,7 +357,10 @@ async (opts = {}) => {
       return y.order - x.order;
     };
     list.sort(stronger);
-    if (!unreadable.length && !traversalErrors.length && list[0] && list[0].active === true) {
+    if (!unreadable.length && !traversalErrors.length && list[0] && list[0].active === true && contradicts(p, list[0].value, computed[p])) {
+      contradiction = true;
+      notesFor.push(`${p}: the strongest rule found says ${list[0].value}, computed is ${computed[p]} — something not listed decides (a running animation or transition, a state, a rule this check cannot rank), so no winner is named`);
+    } else if (!unreadable.length && !traversalErrors.length && list[0] && list[0].active === true) {
       list[0].likelyWinner = true;
       if (list[0].refetched) notesFor.push(`${p}: the likely winner comes from a re-fetched copy of ${list[0].sheet} — if the server changed that file since the page loaded, the page still uses the old one; check the value against computed`);
     }
@@ -330,7 +377,7 @@ async (opts = {}) => {
   if (pseudo && cs.content === 'none' && /before|after/.test(pseudo)) notes.push(`${pseudo} has content: none — the pseudo-element is not generated at all`);
   return {
     check: 'rules',
-    ok: unreadable.length || traversalErrors.length ? null : true,
+    ok: unreadable.length || traversalErrors.length || contradiction ? null : true,
     traversalErrors,
     el: name(el),
     pseudo,

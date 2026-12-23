@@ -4,6 +4,7 @@
 
 const CHECKS = '../skills/ui-verify/checks/';
 import { compatibilityCases } from './compatibility.js';
+import { reviewCases } from './reviews.js';
 const src = {};
 const load = async (file) => (src[file] ??= await (await fetch(CHECKS + file, { cache: 'no-store' })).text());
 
@@ -19,6 +20,19 @@ async function frameAt(width) {
   await f.contentDocument.fonts.ready;
   await new Promise((r) => setTimeout(r, 300));
   frames[width] = f;
+  return f;
+}
+
+// a case with its own page: loaded from a blob: URL (same origin, scripts run), removed afterwards
+async function framePage(width, html) {
+  const f = document.createElement('iframe');
+  const head = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body { font: 16px/1.5 Arial, sans-serif; background: #fff; color: #111 }</style>';
+  f.src = URL.createObjectURL(new Blob([head + html], { type: 'text/html' }));
+  f.style.cssText = `width:${width}px;height:800px;border:1px solid #999;display:block;margin:8px 0`;
+  document.getElementById('frames').appendChild(f);
+  await new Promise((r) => (f.onload = r));
+  await f.contentDocument.fonts.ready;
+  await new Promise((r) => setTimeout(r, 50));
   return f;
 }
 
@@ -139,7 +153,8 @@ const cases = [
   ['R16 rules: `all` counts as a candidate', 1280, 'rules.js', { selector: '#r16', props: ['color'] }, (r) => [['winner #r16', r.candidates.color[0].selector.includes('#r16')]]],
   ['R6/7 theme: clone keeps content; invalid selector → error, theme untouched', 1280, 'theme.js', { cycle: true, selectors: ['#t-empty', '['] }, (r, d) => [
     ['returns an error', !!r.error], ['theme still light', d.documentElement.dataset.theme === 'light']]],
-  ['R6 theme: :not(:empty) element is not "stale"', 1280, 'theme.js', { cycle: true, selectors: ['#t-empty'] }, (r) => [['not stale', !has(r.stale, '#t-empty')]]],
+  ['R6 theme: :not(:empty) element is not "stale"', 1280, 'theme.js', { cycle: true, selectors: ['#t-empty'] }, (r) => [
+    ['probed on both themes', r.probe.before['#t-empty color'] === 'rgb(255, 0, 0)' && r.probe.other['#t-empty color'] === 'rgb(255, 0, 0)'], ['not stale', Array.isArray(r.stale) && !has(r.stale, '#t-empty')]]],
   ['R17 visible: clip-path inset(0) is visible', 1280, 'visible.js', { selector: '#r17' }, (r) => [['visible', r.results[0].verdict === 'visible']]],
   ['R18 visible: overflow-x clip leaves vertical overflow visible', 1280, 'visible.js', { selector: '#r18a' }, (r) => [['visible', r.results[0].verdict === 'visible']]],
   ['R18 visible: fixed inside a transformed clipper is clipped', 1280, 'visible.js', { selector: '#r18b' }, (r) => [['hidden', r.results[0].verdict === 'hidden']]],
@@ -174,12 +189,13 @@ const cases = [
 
 const rows = [];
 const tbody = document.querySelector('tbody');
-for (const [title, width, file, opts, assert, scope] of [...cases, ...compatibilityCases]) {
+for (const [title, width, file, opts, assert, scope, html] of [...cases, ...compatibilityCases, ...reviewCases]) {
   const tr = document.createElement('tr');
   let result;
   let checks;
+  let own = null;
   try {
-    const f = await frameAt(width);
+    const f = html ? (own = await framePage(width, html)) : await frameAt(width);
     const shadows = scope ? scope(f.contentWindow) : {};
     const fn = f.contentWindow.Function(...Object.keys(shadows), 'return (' + (await load(file)) + '\n)')(...Object.values(shadows));
     result = await fn(opts);
@@ -188,6 +204,7 @@ for (const [title, width, file, opts, assert, scope] of [...cases, ...compatibil
     result = { error: String(e && e.stack || e) };
     checks = [['ran without throwing', false]];
   }
+  if (own) { URL.revokeObjectURL(own.src); own.remove(); }
   const ok = checks.every(([, v]) => v);
   rows.push({ title, width, file, ok, failed: checks.filter(([, v]) => !v).map(([k]) => k), result: ok ? undefined : result });
   tr.className = ok ? 'pass' : 'fail';

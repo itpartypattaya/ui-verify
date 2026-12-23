@@ -93,7 +93,7 @@
   <rect x="506" y="338" width="38" height="38" rx="4" fill="#323232" stroke="#64748b"/>
   <text x="514" y="363" fill="#dddddd" font-size="13" font-weight="600">Aa</text>
   <text x="720" y="352" fill="#34d399" font-size="20" font-weight="700" text-anchor="middle">9.40 : 1  ✓</text>
-  <text x="720" y="375" class="s" text-anchor="middle">gradients: worst colour, between stops too · any CSS colour</text>
+  <text x="720" y="375" class="s" text-anchor="middle">gradients: computed where the text lies · any CSS colour</text>
 
   <!-- ============ bottom: what is under the text ============ -->
   <text x="30" y="452" fill="#e2e8f0" font-size="12" font-weight="600">what the base layer turns out to be</text>

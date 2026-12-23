@@ -13,8 +13,11 @@
  * "unknown", not a guess.
  *
  * Options: { family, chars = '€£₽₸₺→←↑↓✓✕×≈≠≤≥…«»„“”—–№°±', weight = '400', style = 'normal' }
- *          or { selector } — family, weight, style and characters taken from that element.
- * Returns: { ok, family, familyAvailable, source ('web font' | 'installed font' | 'unavailable'), faces[], missing[], unknown[], present }
+ *          or { selector } — weight, style and characters taken from that element, and the
+ *          family that draws it: the first one of its font-family list that is a declared web
+ *          font or is available here (names of other systems' fonts are skipped: skippedFamilies).
+ *          ok is null when only a generic family (sans-serif …) is left — the browser picks.
+ * Returns: { ok, family, skippedFamilies[], familyAvailable, source ('web font' | 'installed font' | 'unavailable'), faces[], missing[], unknown[], present }
  * The width comparison is a heuristic; the exact answer is in the font file (e.g. fontTools).
  */
 async (opts = {}) => {
@@ -41,49 +44,63 @@ async (opts = {}) => {
 
   let { family = null, chars = null, weight = null, style = null } = opts;
   const { selector = null } = opts;
+  let stack = null;
   if (selector) {
     const el = document.querySelector(selector);
     if (!el) return { check: 'glyphs', ok: null, error: `no element matches ${selector}` };
     const cs = getComputedStyle(el);
-    family = family || cs.fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '');
+    if (!family) stack = (cs.fontFamily.match(/"[^"]*"|'[^']*'|[^,]+/g) || []).map((f) => f.trim()).filter(Boolean);
     weight = weight || cs.fontWeight;
     style = style || cs.fontStyle;
-    chars = chars || el.textContent;
+    // what is typed into a field stays out of the report: such an element is checked with the default characters
+    chars = chars || (el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') ? null : el.textContent);
   }
-  if (!family) return { check: 'glyphs', ok: null, error: 'pass { family } or { selector }' };
+  if (!family && !stack) return { check: 'glyphs', ok: null, error: 'pass { family } or { selector }' };
   weight = weight || '400';
   style = style || 'normal';
   chars = [...new Set([...(chars || '€£₽₸₺→←↑↓✓✕×≈≠≤≥…«»„“”—–№°±')])].filter((c) => c.trim());
 
-  const font = (stack) => `${style} ${weight} 72px ${stack}`;
-  let loaded = [];
-  try {
-    loaded = await Promise.race([
-      document.fonts.load(font(`"${family}"`), chars.join('')),
-      new Promise((r) => setTimeout(() => r([]), 5000)),
-    ]);
-  } catch { /* invalid family string */ }
-  const faces = [...document.fonts]
-    .filter((f) => f.family.replace(/["']/g, '') === family)
-    .map((f) => ({ status: f.status, weight: f.weight, style: f.style, unicodeRange: f.unicodeRange }));
-  const webLoaded = loaded.length > 0 || faces.some((f) => f.status === 'loaded');
-
+  const font = (list) => `${style} ${weight} 72px ${list}`;
   const ctx = document.createElement('canvas').getContext('2d');
-  const width = (stack, ch) => { ctx.font = font(stack); return ctx.measureText(ch).width; };
-  const absent = `"__ui_verify_absent_${Math.random().toString(36).slice(2)}__"`;
+  const width = (list, ch) => { ctx.font = font(list); return ctx.measureText(ch).width; };
   const eq = (a, b) => Math.abs(a - b) < 0.01;
+  const facesOf = (fam) => [...document.fonts].filter((f) => f.family.replace(/["']/g, '') === fam);
+  // `css` is the family as written in a font list: quoted, or a keyword such as system-ui
+  const load = async (css, fam) => {
+    let loaded = [];
+    try {
+      loaded = await Promise.race([
+        document.fonts.load(font(css), chars.join('')),
+        new Promise((r) => setTimeout(() => r([]), 5000)),
+      ]);
+    } catch { /* invalid family string */ }
+    return loaded.length > 0 || facesOf(fam).some((f) => f.status === 'loaded');
+  };
   // is the family drawable at all? an installed (local) font is not in document.fonts but still renders
   const SAMPLE = 'mmmmmmmmmmlliI0Oo@WQ';
-  const familyAvailable = webLoaded
-    || !eq(width(`"${family}", monospace`, SAMPLE), width('monospace', SAMPLE))
-    || !eq(width(`"${family}", serif`, SAMPLE), width('serif', SAMPLE));
+  const installed = (css) => !eq(width(`${css}, monospace`, SAMPLE), width('monospace', SAMPLE)) || !eq(width(`${css}, serif`, SAMPLE), width('serif', SAMPLE));
+  const skippedFamilies = [];
+  let quoted = `"${family}"`;
+  if (stack) {
+    for (const f of stack) {
+      const fam = f.replace(/^["']|["']$/g, '');
+      if (f === fam && /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|fangsong)$/i.test(f)) break; // the browser's choice from here on
+      if (facesOf(fam).length || installed(f)) { family = fam; quoted = f; break; }
+      skippedFamilies.push(fam);
+    }
+    if (!family) return { check: 'glyphs', ok: null, skippedFamilies, error: `no named family of "${stack.join(', ')}" is available here — a generic font chosen by the browser draws the text, there is no intended font to check` };
+  }
+  const webLoaded = await load(quoted, family);
+  const faces = facesOf(family).map((f) => ({ status: f.status, weight: f.weight, style: f.style, unicodeRange: f.unicodeRange }));
+  const familyAvailable = webLoaded || installed(quoted);
   const source = webLoaded ? 'web font' : familyAvailable ? 'installed font' : 'unavailable';
+  const absent = `"__ui_verify_absent_${Math.random().toString(36).slice(2)}__"`;
   const missing = [];
   const unknown = [];
   let present = 0;
   for (const ch of chars) {
-    const a1 = width(`"${family}", monospace`, ch);
-    const a2 = width(`"${family}", serif`, ch);
+    const a1 = width(`${quoted}, monospace`, ch);
+    const a2 = width(`${quoted}, serif`, ch);
     const b1 = width(`${absent}, monospace`, ch);
     const b2 = width(`${absent}, serif`, ch);
     if (eq(a1, b1) && eq(a2, b2)) {
@@ -96,6 +113,7 @@ async (opts = {}) => {
     check: 'glyphs',
     ok: missing.length ? false : unknown.length ? null : true,
     family, weight, style,
+    skippedFamilies: stack ? skippedFamilies : undefined,
     familyAvailable,
     source,
     faces,

@@ -6,6 +6,7 @@
  * data and are not. ok:false → fix the blockers, then measure.
  *
  * Options: { timeout = 3000 } — ms to wait for fonts and finite animations.
+ * Addresses are reported without query and fragment (they carry tokens).
  * Returns: { ok, blockers[], notes[], viewport, fonts, images, animations, failedResources, context }
  */
 async (opts = {}) => {
@@ -54,14 +55,15 @@ async (opts = {}) => {
   const infinite = running.filter((a) => a.effect && a.effect.getComputedTiming().endTime === Infinity).length;
   const failedFonts = [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family.replace(/["']/g, ''));
   // responseStatus exists in Chromium; cross-origin entries without Timing-Allow-Origin report 0 and are skipped
+  const bare = (u) => u.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, '//'); // no query, fragment or credentials: they carry tokens
   const failedResources = performance.getEntriesByType('resource')
     .filter((e) => typeof e.responseStatus === 'number' && e.responseStatus >= 400)
-    .map((e) => ({ status: e.responseStatus, type: e.initiatorType, url: e.name.slice(0, 160) }));
+    .map((e) => ({ status: e.responseStatus, type: e.initiatorType, url: bare(e.name).slice(0, 160) }));
 
   const themeAttrs = ['data-theme', 'data-bs-theme', 'data-mode', 'data-color-mode', 'data-color-scheme'];
   const nodes = [de, document.body].filter(Boolean);
   const context = {
-    url: location.href,
+    url: bare(location.href),
     prefersDark: matchMedia('(prefers-color-scheme: dark)').matches,
     colorScheme: getComputedStyle(de).colorScheme,
     themeAttr: nodes.flatMap((n) => themeAttrs.filter((a) => n.hasAttribute(a)).map((a) => `${n.tagName.toLowerCase()}[${a}="${n.getAttribute(a)}"]`)),
