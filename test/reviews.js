@@ -189,6 +189,14 @@ export const reviewCases = [
   ['X9 clipped: node limit reached is not a pass', 1280, 'clipped.js', { limit: 100 }, (r) => [['ok null', r.ok === null], ['says so', r.truncated === true]],
     null, rows(100, (i) => `<i>t${i} </i>`) + '<div style="width:60px;height:20px;overflow:hidden">very long text that is certainly cut off here</div>'],
 
+  // ---- comments on the pull request
+  ['P1 contrast: gradients inside and outside an opacity group meet at the same points', 1280, 'contrast.js', { selector: 'p' }, (r) => [['ok', r.ok === true], ['measured', r.checked === 1]],
+    null, '<div style="background:linear-gradient(90deg,#000,#fff);width:600px"><div style="opacity:.99"><p style="margin:0;background:linear-gradient(90deg,#fff,rgba(255,255,255,0));color:#000;font-size:20px">The same white all the way from the left edge to the right one</p></div></div>'],
+  ['P2 visible: an opaque ::before lying elsewhere covers nothing', 1280, 'visible.js', { selector: '#t' }, (r) => [['ok', r.ok === true]],
+    null, '<style>.c { position: relative; height: 200px } .c::after { content: ""; position: absolute; inset: 0 } .c::before { content: ""; position: absolute; left: 0; bottom: 0; width: 100px; height: 40px; background: #123 }</style><div class="c"><p id="t">Plain text</p></div>'],
+  ['P3 visible: the pseudo-element that is over the text does cover it', 1280, 'visible.js', { selector: '#t' }, (r) => [['not ok', r.ok === false], ['covered', /cover/.test(json(r.results))]],
+    null, '<style>.c { position: relative; height: 200px } .c::before { content: ""; position: absolute; left: 0; bottom: 0; width: 10px; height: 10px } .c::after { content: ""; position: absolute; inset: 0; background: #123 }</style><div class="c"><p id="t">Plain text</p></div>'],
+
   // ---- glyphs: the font that draws the text, not the first name in the list
   ['F1 glyphs: a system stack is checked by its first available font', 1280, 'glyphs.js', { selector: 'p' }, (r) => [['ok', r.ok === true], ['Arial or its twin', /Arial|Liberation|DejaVu/.test(r.family)], ['skipped names listed', r.skippedFamilies.includes('No Such Font')]],
     null, '<p style=\'font-family:"No Such Font", Arial, "Liberation Sans", "DejaVu Sans", sans-serif\'>Price 100</p>'],

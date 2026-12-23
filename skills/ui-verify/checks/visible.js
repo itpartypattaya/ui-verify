@@ -108,12 +108,18 @@
     return Math.min(...a) >= 0.9 && /^(?:(?:auto|cover|contain|100%)[ ,]*)+$/.test(cs.backgroundSize) ? true : null;
   };
   const any = (list) => (list.includes(true) ? true : list.includes(null) ? null : false);
-  const pseudoPaints = (n) => any(['::before', '::after'].map((p) => getComputedStyle(n, p)).map((ps) => ps.content !== 'none' && paints(ps)));
+  const PSEUDO = ['::before', '::after'];
+  // hit(p): is this pseudo-element of n at the sampled point, above the element? One lying elsewhere hides nothing there
+  const pseudoPaints = (n, hit) => any(PSEUDO.map((p) => {
+    const ps = getComputedStyle(n, p);
+    const o = ps.content !== 'none' && paints(ps);
+    return o !== false && hit(p) ? o : false;
+  }));
   // the background of <body> is painted on the canvas, under everything, unless <html> has its own
   const rootBg = getComputedStyle(document.documentElement);
   const isCanvas = (n) => n === document.documentElement || (n === document.body && rootBg.backgroundImage === 'none' && !alpha(rootBg.backgroundColor));
   // true = hides what is below, false = see-through, null = cannot tell (e.g. cross-origin PNG)
-  const opaque = (n) => {
+  const opaque = (n, hit) => {
     if (opacityOf(n) < 0.5) return false;
     if (/^(VIDEO|CANVAS|IFRAME|OBJECT|EMBED)$/.test(n.tagName)) return true;
     if (n.tagName === 'IMG') {
@@ -127,7 +133,7 @@
       const f = alpha(cs.fill) * parseFloat(cs.fillOpacity);
       return f >= 0.9 ? true : f < 0.5 ? false : null;
     }
-    return any([paints(cs), pseudoPaints(n)]);
+    return any([paints(cs), pseudoPaints(n, hit)]);
   };
   // ancestors that become the containing block of position: fixed descendants
   const fixedCB = (pc) => pc.transform !== 'none' || pc.filter !== 'none' || pc.perspective !== 'none'
@@ -216,6 +222,15 @@
       force.textContent = HIT_BOXES;
       const boxStacks = pts.map(([x, y]) => document.elementsFromPoint(x, y));
       force.textContent = HIT_ALL;
+      const pseudoAbove = (n, x, y) => (p) => {
+        const others = PSEUDO.filter((q) => q !== p).map((q) => '*' + q).join(', ');
+        force.textContent = `*, ${others} { pointer-events: none !important } *${p} { pointer-events: auto !important }`;
+        const there = document.elementsFromPoint(x, y).includes(n);
+        force.textContent = `*, *${p} { pointer-events: auto !important } ${others} { pointer-events: none !important }`;
+        const s = there ? document.elementsFromPoint(x, y) : [];
+        force.textContent = HIT_ALL;
+        return there && (!s.includes(el) || s.indexOf(n) < s.indexOf(el));
+      };
       const covers = new Map();
       let coveredPts = 0;
       let opaquePts = 0;
@@ -223,13 +238,13 @@
       for (const [pi, [x, y]] of pts.entries()) {
         const stack = document.elementsFromPoint(x, y);
         const i = stack.indexOf(el);
-        const above = (i === -1 ? stack.slice(0, 1) : stack.slice(0, i)).filter((n) => !el.contains(n) && !n.contains(el)).map((n) => [n, opaque(n)]);
+        const above = (i === -1 ? stack.slice(0, 1) : stack.slice(0, i)).filter((n) => !el.contains(n) && !n.contains(el)).map((n) => [n, opaque(n, pseudoAbove(n, x, y))]);
         // an ancestor hit before the element paints over it: its background (z-index: -1 child) or its ::before/::after
         const boxes = boxStacks[pi];
         for (const n of i > 0 ? stack.slice(0, i) : []) {
           if (!n.contains(el) || isCanvas(n)) continue;
           const ownBox = boxes.includes(n) && boxes.indexOf(n) < boxes.indexOf(el);
-          const o = any([ownBox && paints(getComputedStyle(n)), pseudoPaints(n)]);
+          const o = any([ownBox && paints(getComputedStyle(n)), pseudoPaints(n, pseudoAbove(n, x, y))]);
           if (o !== false) above.push([n, o]);
         }
         if (!above.length) continue;

@@ -522,7 +522,7 @@
     const exitTo = (lv) => {
       while (cur > lv) {
         const op = own(groups[k - cur]);
-        pairs = pairs.map((p) => ({ T: scale(p.T, op), B: scale(p.B, op) }));
+        pairs = pairs.map((p) => ({ T: scale(p.T, op), B: scale(p.B, op), i: p.i }));
         cur--;
       }
     };
